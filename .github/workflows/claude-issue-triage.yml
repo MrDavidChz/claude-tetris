@@ -1,0 +1,86 @@
+name: Claude Issue Triage
+
+on:
+  issues:
+    types: [opened, edited]
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # Ensures the fixed label taxonomy exists before Claude applies it.
+      # `gh label create` errors if the label already exists, hence `|| true`.
+      - name: Ensure labels exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create "needs-triage" --color "ededed" --description "Automated triage could not confidently classify this issue" --force
+          gh label create "area:board-model" --color "1d76db" --description "Board matrix / locked cells" --force
+          gh label create "area:pieces-rotation" --color "1d76db" --description "Tetromino shapes and rotateCW" --force
+          gh label create "area:collision-wallkicks" --color "1d76db" --description "collide() and tryRotate() wall kicks" --force
+          gh label create "area:game-loop" --color "1d76db" --description "loop(), drop timing, lockPiece" --force
+          gh label create "area:line-clearing" --color "1d76db" --description "clearLines(), scoring, level/dropInterval" --force
+          gh label create "area:ghost-piece" --color "1d76db" --description "ghostY() projection and rendering" --force
+          gh label create "area:rendering" --color "1d76db" --description "draw()/drawNext() canvas rendering" --force
+          gh label create "area:input" --color "1d76db" --description "keydown handling" --force
+          gh label create "area:pause-gameover" --color "1d76db" --description "#overlay, endGame(), togglePause()" --force
+          gh label create "area:styling" --color "5319e7" --description "style.css / index.html layout" --force
+
+      - name: Run Claude issue triage
+        id: claude-triage
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: '--allowed-tools "Bash(gh issue edit *)" "Bash(gh issue comment *)" "Bash(gh label list *)"'
+          prompt: |
+            You are triaging GitHub issue #${{ github.event.issue.number }} in this repository.
+
+            Issue title: ${{ github.event.issue.title }}
+            Issue body:
+            ${{ github.event.issue.body }}
+
+            Steps:
+            1. Read the repository's CLAUDE.md and game.js to understand the architecture
+               (board model, pieces/rotation, collision/wall kicks, game loop, line clearing,
+               ghost piece, rendering, input, pause/game over) and style.css/index.html for
+               layout/styling concerns.
+            2. Based on the issue title and body, determine which subsystem(s) are involved.
+            3. Apply labels to the issue with `gh issue edit ${{ github.event.issue.number }} --add-label "<label>"`.
+               Choose ONLY from this existing fixed taxonomy — do not create new labels:
+               - Type: bug, enhancement, question (use GitHub's existing defaults; if none fit
+                 confidently, use needs-triage instead)
+               - Area (apply 1-3 as relevant): area:board-model, area:pieces-rotation,
+                 area:collision-wallkicks, area:game-loop, area:line-clearing, area:ghost-piece,
+                 area:rendering, area:input, area:pause-gameover, area:styling
+               If the issue doesn't give enough information to classify confidently, apply
+               needs-triage instead of guessing.
+            4. Post exactly ONE comment on the issue with
+               `gh issue comment ${{ github.event.issue.number }} --body "..."` containing a
+               structured diagnosis in this format:
+
+               ## Diagnóstico automático
+
+               **Resumen:** <one or two sentence summary of the problem/request>
+
+               **Área(s) de código afectada(s):** <file(s) and function(s), e.g. game.js: ghostY(), draw()>
+
+               **Hipótesis de causa raíz / análisis:** <what in the current implementation likely
+               causes this, or what would need to change for the requested feature>
+
+               **Próximos pasos sugeridos:** <concrete, actionable steps for implementing the fix
+               or feature>
+
+               ---
+               *Diagnóstico generado automáticamente. Revisar antes de implementar.*
+
+            Do not edit any files, do not open a pull request, and do not reassign the issue.
+            Only add labels and post the single diagnosis comment described above.
